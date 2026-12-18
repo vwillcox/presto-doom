@@ -1,5 +1,25 @@
 # Presto Doom
 
+## Update: 59 FPS without tearing
+
+This fork more than doubles the frame rate, from an average of **23.2 FPS to 59.3 FPS** in DEMO1 on a Presto. 99% of frames now take 21 ms or less, gameplay no longer tears, and the speaker kept up throughout testing.
+
+| | Original | This fork |
+| --- | --- | --- |
+| Average FPS | 23.2 | **59.3** |
+| 99% of frames within | 69 ms | **21 ms** |
+| Frames slower than 30 FPS | 78% | **0%** |
+| Speaker underruns | 135 | **0** |
+
+- **Overclocked to 250 MHz**, with the core voltage set to match and the flash read at 125 MHz instead of 50 MHz.
+- **Sound on the second core.** Music and sound effects took 43% of the main core. The second core now mixes them in its spare time.
+- **Tear-free screen updates.** Each gameplay frame is copied to the screen just behind the panel’s scan line, so every refresh shows one whole frame.
+- **Benchmark builds** report frame timing, sound underruns, torn frames and a flash check over USB, and take keys over serial for automated tests.
+
+Details: [Performance](#performance) · [Clock speed](#clock-speed) · [Benchmarking](#benchmarking-on-the-presto)
+
+If you enjoy this, you can support my work on [GitHub Sponsors](https://github.com/sponsors/vwillcox).
+
 **Can it run DOOM? Hell yea, the Presto can!** Plug in the Qw/ST Pad, hear the shotgun through the built-in speaker, watch the rear LEDs go red when you get shot, turn on God Mode through the Options menu and play DOOM across the entire square screen.
 
 [![DOOM running on a Pimoroni Presto with the Qw/ST Pad connected](images/presto-doom.jpg)](https://youtu.be/rSuziINoNgs)
@@ -10,7 +30,7 @@
 - Builds on Graham Sanderson’s embedded port of Chocolate Doom. [rp2040-doom](https://github.com/kilograham/rp2040-doom)
 - Uses the Presto’s square display, Qw/ST Pad, built-in speaker and rear ambient lighting.
 - Firmware and game data fit together in flash. Once it’s installed, all you need is USB power and the pad.
-- Runs at **250 MHz** and averages **59.3 FPS** in DEMO1, against the panel’s 60 Hz refresh, without tearing. 99% of frames take 21 ms or less and none takes longer than 33 ms. At the stock 150 MHz it averaged 23.2 FPS. [Performance](#performance)
+- Frame rate averaged **23.2 FPS at 150 MHz** in my DEMO1 test on the Presto. I’d like to get that up to 30 FPS.
 - Coded with Codex using GPT-6.2 Astra Medium.
 
 ## Quick Play
