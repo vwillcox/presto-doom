@@ -8,6 +8,7 @@
 #include "hardware/dma.h"
 #include "hardware/irq.h"
 #include "hardware/pwm.h"
+#include "bench.h"
 
 static audio_buffer_pool_t *pool;
 static audio_buffer_t *playing;
@@ -25,6 +26,7 @@ static unsigned pwm_period;
 static void start_block(void)
 {
     playing = get_full_audio_buffer(pool, false);
+    if (!playing) presto_bench_underrun();
     dma_channel_config config = dma_get_channel_config(channel);
     channel_config_set_read_increment(&config, playing != NULL);
     dma_channel_set_config(channel, &config, false);

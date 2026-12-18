@@ -17,6 +17,11 @@ list(REMOVE_ITEM panel_deps pico_graphics)
 set_property(TARGET st7701_presto PROPERTY INTERFACE_LINK_LIBRARIES "${panel_deps}")
 set_property(TARGET doom_tiny PROPERTY CXX_STANDARD 17)
 target_link_libraries(doom_tiny PRIVATE st7701_presto hardware_watchdog hardware_i2c)
+set(PRESTO_SYS_CLK_MHZ 150 CACHE STRING "System clock in MHz")
+set(PRESTO_FLASH_MAX_MHZ 133 CACHE STRING "Fastest QSPI flash clock in MHz")
+target_compile_definitions(doom_tiny PRIVATE PRESTO_SYS_CLK_KHZ=${PRESTO_SYS_CLK_MHZ}000
+    PRESTO_FLASH_MAX_KHZ=${PRESTO_FLASH_MAX_MHZ}000)
+target_sources(doom_tiny PRIVATE "${PRESTO_PROJECT}/firmware/clock.c")
 target_sources(doom_tiny PRIVATE "${PRESTO_PROJECT}/firmware/demo_display.cpp" "${PRESTO_PROJECT}/firmware/demo_trace.cpp"
     "${PRESTO_PROJECT}/firmware/qwst_pad.cpp" "${PRESTO_PROJECT}/firmware/doom_pad.cpp")
 pico_enable_stdio_uart(doom_tiny 0)
@@ -59,6 +64,22 @@ endif()
 
 if(PRESTO_AUDIO_RAM)
     target_compile_definitions(doom_tiny PRIVATE PRESTO_AUDIO_RAM=1)
+endif()
+
+if(PRESTO_BENCH)
+    if(NOT TARGET pico_stdio_usb)
+        message(FATAL_ERROR "PRESTO_BENCH needs USB stdio: initialize build/pico-sdk/lib/tinyusb")
+    endif()
+    # Timing reports over USB serial; USB also lets picotool reboot the board.
+    target_compile_definitions(doom_tiny PRIVATE PRESTO_BENCH=1)
+    target_sources(doom_tiny PRIVATE "${PRESTO_PROJECT}/firmware/bench.c")
+    set_source_files_properties("${PRESTO_PROJECT}/firmware/bench.c" TARGET_DIRECTORY doom_tiny PROPERTIES
+        INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/src;${CMAKE_SOURCE_DIR}/src/doom")
+    pico_enable_stdio_usb(doom_tiny 1)
+    # Give the host time to open the port so boot messages are not lost.
+    target_compile_definitions(doom_tiny PRIVATE PICO_STDIO_USB_CONNECT_WAIT_TIMEOUT_MS=2500)
+else()
+    target_compile_definitions(doom_tiny PRIVATE PRESTO_BENCH=0)
 endif()
 
 if(PRESTO_PIEZO_GAIN)

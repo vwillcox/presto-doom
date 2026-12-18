@@ -1,5 +1,6 @@
 // Retain a small failure record across the RP2350 watchdog reset.
 #include "demo_trace.h"
+#include "bench.h"
 #include "hardware/structs/m33.h"
 #include "hardware/watchdog.h"
 #include "hardware/structs/watchdog.h"
@@ -65,6 +66,7 @@ extern "C" void presto_trace_phase(unsigned phase)
 {
     // Keep the core and fault bits if the other core has already faulted.
     hw_write_masked(&watchdog_hw->scratch[1], phase, 0x00ffffffu);
+    presto_bench_phase(phase);
 }
 
 extern "C" void presto_trace_frame()

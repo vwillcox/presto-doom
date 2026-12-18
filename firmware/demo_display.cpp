@@ -1,7 +1,11 @@
 #include "demo_video.h"
 #include "demo_trace.h"
+#include "bench.h"
 #include "st7701.hpp"
 #include "pico/time.h"
+#if PRESTO_BENCH
+#include <cstdio>
+#endif
 
 void presto_rear_init();
 void presto_rear_update(const uint16_t *panel);
@@ -40,6 +44,9 @@ void draw_report(const DemoFaultReport &report)
 // White blocks stay visible until the first composed frame.
 extern "C" void presto_boot_stage(unsigned stage)
 {
+#if PRESTO_BENCH
+    printf("BENCH stage %u\n", stage);
+#endif
     for (unsigned y = 12; y < 20; ++y)
         for (unsigned x = 8 + stage * 12; x < 16 + stage * 12; ++x)
             panel[y * 240 + x] = 0xffff;
@@ -69,6 +76,16 @@ extern "C" void presto_panel_init()
     presto_rear_init();
     if (recovered) {
         draw_report(report);
+#if PRESTO_BENCH
+        // USB stays up here, so picotool can still reboot the board.
+        for (;;) {
+            printf("BENCH fault phase=%08lx pc=%08lx frames=%lu cfsr=%08lx bfar=%08lx r0=%08lx r1=%08lx lr=%08lx\n",
+                   (unsigned long)report.phase, (unsigned long)report.pc, (unsigned long)report.frames,
+                   (unsigned long)report.cfsr, (unsigned long)report.bfar, (unsigned long)report.r0,
+                   (unsigned long)report.r1, (unsigned long)report.lr);
+            sleep_ms(2000);
+        }
+#endif
         for (;;) tight_loop_contents();
     }
 }
@@ -89,4 +106,5 @@ extern "C" void presto_frame_done()
 {
     presto_rear_update(panel);
     presto_trace_frame();
+    presto_bench_frame();
 }
