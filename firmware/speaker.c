@@ -13,7 +13,8 @@
 static audio_buffer_pool_t *pool;
 static audio_buffer_t *playing;
 static int channel;
-int presto_sound_muted;
+// Bench builds start muted, still mixing so timings match; m toggles it.
+int presto_sound_muted = PRESTO_BENCH;
 static uint32_t silence = 128u << 16;
 #if PRESTO_PIEZO_GAIN
 #include "piezo_mix.h"

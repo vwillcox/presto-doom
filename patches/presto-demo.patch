@@ -1021,7 +1021,7 @@ index 176585f..7392e37 100644
  // Map control keys:
  
 diff --git a/src/pd_render.cpp b/src/pd_render.cpp
-index 3192d65..939e4f9 100644
+index 3192d65..375c66e 100644
 --- a/src/pd_render.cpp
 +++ b/src/pd_render.cpp
 @@ -1,3 +1,5 @@
@@ -1039,7 +1039,19 @@ index 3192d65..939e4f9 100644
  #include "pico/sem.h"
  #include "hardware/gpio.h"
  #include "pico/divider.h"
-@@ -762,7 +766,14 @@ static void push_down_x(int x, int new_index) {
+@@ -168,6 +172,11 @@ int pd_flag;
+ fixed_t pd_scale;
+ 
+ extern uint8_t __aligned(4) frame_buffer[2][SCREENWIDTH * MAIN_VIEWHEIGHT];
++// Core 1 may still be copying the displayed frame to the panel; wait for it
++// before writing that frame buffer (see presto_present).
++extern "C" void presto_wait_rows();
++extern "C" void presto_chase_rows();
++extern "C" uint8_t display_frame_index;
+ static uint8_t __aligned(4) visplane_bit[(SCREENWIDTH / 8) * MAIN_VIEWHEIGHT]; // this is also used for patch decoding in core1 (since flats are done by then)
+ static int8_t flatnum_first[256];
+ 
+@@ -762,7 +771,14 @@ static void push_down_x(int x, int new_index) {
  #endif
  }
  
@@ -1054,7 +1066,7 @@ index 3192d65..939e4f9 100644
      DEBUG_PINS_SET(start_end, 1);
      if (gamestate == GS_LEVEL) {
  //        render_frame_index ^= 1;
-@@ -848,6 +859,7 @@ void pd_add_span() {
+@@ -848,6 +864,7 @@ void pd_add_span() {
  #define FORCE_ISCALE 1
  
  void pd_add_column(pd_column_type type) {
@@ -1062,7 +1074,7 @@ index 3192d65..939e4f9 100644
      // --- VALIDATION AND CLAMPING
      int count = dc_yh - dc_yl;
      if (count < 0)
-@@ -955,6 +967,7 @@ void pd_add_column(pd_column_type type) {
+@@ -955,6 +972,7 @@ void pd_add_column(pd_column_type type) {
  }
  
  void pd_add_masked_columns(uint8_t *ys, int seg_count) {
@@ -1070,7 +1082,7 @@ index 3192d65..939e4f9 100644
      // --- VALIDATION AND CLAMPING
      fixed_t iscale;
  #if FORCE_ISCALE
-@@ -1090,6 +1103,7 @@ static int lightlevel(int visplane) {
+@@ -1090,6 +1108,7 @@ static int lightlevel(int visplane) {
  }
  
  void pd_add_plane_column(int x, int yl, int yh, fixed_t scale, int floor, int fd_num) {
@@ -1078,7 +1090,47 @@ index 3192d65..939e4f9 100644
      int rc_index = alloc_pd_column(x);
      if (rc_index < 0) return;
      int iscale = hw_divider_u32_quotient_inlined(0xffffffff, pd_scale);
-@@ -2793,7 +2807,9 @@ void pd_end_frame(int wipe_start) {
+@@ -2457,6 +2476,7 @@ static void draw_splash(int patch_num, int top, int bottom, uint8_t *dest, int s
+ extern "C" int M_Random();
+ 
+ void maybe_draw_single_screen(int patch_num) {
++    presto_wait_rows();
+     if (sub_gamestate == 0) {
+         next_video_type = VIDEO_TYPE_SINGLE;
+         draw_splash(patch_num, 0, MAIN_VIEWHEIGHT, frame_buffer[render_frame_index]);
+@@ -2469,6 +2489,7 @@ void maybe_draw_single_screen(int patch_num) {
+ }
+ 
+ void draw_stbar_on_framebuffer(int frame, boolean refresh) {
++    presto_wait_rows();
+     V_BeginPatchList(vpatchlists->framebuffer);
+     // we call ST_drawwidgets directly as we don't want to mess with palette stuff (we call this during startup when not initialized)
+ //    ST_Drawer(false, refresh);
+@@ -2481,6 +2502,7 @@ void draw_stbar_on_framebuffer(int frame, boolean refresh) {
+ }
+ 
+ static void draw_framebuffer_patches_fullscreen() {
++    presto_wait_rows();
+     V_RestoreBuffer();
+     vpatch_clip_bottom = MAIN_VIEWHEIGHT;
+     V_DrawPatchList(vpatchlists->framebuffer);
+@@ -2494,6 +2516,7 @@ static void draw_framebuffer_patches_fullscreen() {
+ }
+ 
+ void draw_fullscreen_background(int top, int bottom) {
++    presto_wait_rows();
+     assert(top < bottom);
+     assert((top < MAIN_VIEWHEIGHT && bottom <= MAIN_VIEWHEIGHT) ||
+            (top >= MAIN_VIEWHEIGHT && bottom > MAIN_VIEWHEIGHT));
+@@ -2620,6 +2643,7 @@ void pd_end_frame(int wipe_start) {
+         assert(render_col_count == 0);
+     }
+     render_frame_buffer = frame_buffer[render_frame_index];
++    if (render_frame_index == display_frame_index) presto_wait_rows();
+ #if 0 && !PICO_ON_DEVICE
+     printf("END FRAME %d %p ws %d cols %d\n", render_frame_index, render_frame_buffer, wipe_start, render_col_count);
+ #endif
+@@ -2793,7 +2817,9 @@ void pd_end_frame(int wipe_start) {
      }
  #endif
      sem_release(&core0_done);
@@ -1088,7 +1140,7 @@ index 3192d65..939e4f9 100644
      draw_fuzz_columns();
      DEBUG_PINS_CLR(full_render, 1);
      NetUpdate();
-@@ -2811,8 +2827,12 @@ void pd_end_frame(int wipe_start) {
+@@ -2811,8 +2837,12 @@ void pd_end_frame(int wipe_start) {
  //                if (!gametic)
  //                    break;
                  if (!wipestate) {
@@ -1102,7 +1154,7 @@ index 3192d65..939e4f9 100644
                      // goes into overlay set above
                      ST_Drawer(false, !pre_wipe_state);
                      sub_gamestate = 0;
-@@ -2936,13 +2956,15 @@ void pd_end_frame(int wipe_start) {
+@@ -2936,13 +2966,15 @@ void pd_end_frame(int wipe_start) {
          F_CastDrawer(); // just draw the text
      }
  #endif
@@ -1120,7 +1172,7 @@ index 3192d65..939e4f9 100644
      if (pre_wipe_state == PRE_WIPE_EXTRA_FRAME_NEEDED) {
          pre_wipe_state = PRE_WIPE_EXTRA_FRAME_DONE;
      }
-@@ -2959,29 +2981,97 @@ void pd_end_frame(int wipe_start) {
+@@ -2959,29 +2991,98 @@ void pd_end_frame(int wipe_start) {
      printf("GS %d vt %d fi %d\n", gamestate, next_video_type, next_frame_index);
  #endif
      sem_release(&render_frame_ready);
@@ -1167,6 +1219,7 @@ index 3192d65..939e4f9 100644
 +
 +static void core1_wait(semaphore_t *sem) {
 +    while (!sem_acquire_timeout_us(sem, 200)) {
++        presto_chase_rows();
          SafeUpdateSound();
 +        if (core1_park_request) core1_park();
      }
@@ -1228,7 +1281,7 @@ index 3192d65..939e4f9 100644
  #endif
      sem_release(&core1_done);
  }
-@@ -3004,16 +3094,22 @@ void pd_start_save_pause(void) {
+@@ -3004,16 +3105,23 @@ void pd_start_save_pause(void) {
      }
      next_video_type = VIDEO_TYPE_SAVING;
      sem_release(&render_frame_ready);
@@ -1239,6 +1292,7 @@ index 3192d65..939e4f9 100644
          I_UpdateSound();
      }
      sem_acquire_blocking(&display_frame_freed);
++    presto_wait_rows();
 +    park_core1(true); // The save writes flash next.
  }
  
@@ -1525,7 +1579,7 @@ index e22699f..6e06b01 100644
  
  //
 diff --git a/src/pico/i_video.c b/src/pico/i_video.c
-index 15bb9d7..d024e90 100644
+index 15bb9d7..1e6a5b2 100644
 --- a/src/pico/i_video.c
 +++ b/src/pico/i_video.c
 @@ -52,6 +52,7 @@
@@ -1649,7 +1703,7 @@ index 15bb9d7..d024e90 100644
                  }
              }
              next_pal = -1;
-@@ -980,139 +904,117 @@ void __no_inline_not_in_flash_func(new_frame_stuff)() {
+@@ -980,139 +904,213 @@ void __no_inline_not_in_flash_func(new_frame_stuff)() {
      }
  }
  
@@ -1666,6 +1720,7 @@ index 15bb9d7..d024e90 100644
 +extern void presto_panel_row(unsigned y, const uint16_t *pixels, bool has_status_bar);
 +
 +#include "demo_video.h"
++#include "bench.h"
 +extern uint16_t *presto_panel_pixels(void);
 +extern void M_CheatLabelsRow(uint16_t *, int, const uint16_t *);
 +extern void presto_frame_done(void);
@@ -1693,34 +1748,10 @@ index 15bb9d7..d024e90 100644
 -        if ((int8_t) frame != last_frame_number) {
 -            last_frame_number = frame;
 -            new_frame_stuff();
+-        }
 +extern void presto_submit_rows(unsigned, uint16_t *, const uint8_t *, const uint16_t *);
 +extern void presto_join_rows(void);
-+
-+void presto_present(bool compose_menu, bool intermission, bool allow_worker) {
-+    static bool had_borders;
-+    static uint32_t line[SCREENWIDTH / 2];
-+    static uint16_t menu_line[SCREENWIDTH];
-+    static uint16_t offsets[VPATCHLIST_COUNT_FRAMEBUFFER];
-+    unsigned next_menu_y = 0;
-+    if (compose_menu) memset(offsets, 0, sizeof(offsets));
-+    new_frame_stuff();
-+    if (display_video_type < VIDEO_TYPE_DOUBLE) return;
-+    if (intermission && !had_borders) {
-+        uint16_t *panel = presto_panel_pixels();
-+        unsigned bottom = demo_menu_row(SCREENHEIGHT);
-+        memset(panel, 0, demo_menu_row(0) * 240 * sizeof(*panel));
-+        memset(panel + bottom * 240, 0, (240 - bottom) * 240 * sizeof(*panel));
-+    }
-+    had_borders = intermission;
-+    unsigned prefix = 0;
-+    if (!PRESTO_FRAME_REFERENCE && allow_worker && !compose_menu && !intermission && display_video_type == VIDEO_TYPE_DOUBLE) {
-+        // Leave the last scene row in the compositor scratch line for the status bar.
-+        while (prefix + 1 < MAIN_VIEWHEIGHT && !vpatchlists->vpatch_starters[prefix]) ++prefix;
-+        if (prefix) {
-+            presto_submit_rows(prefix, presto_panel_pixels(), frame_buffer[display_frame_index], palette);
-+            I_UpdateSound();
-         }
--
+ 
 -        DEBUG_PINS_SET(scanline_copy, 1);
 -        if (display_video_type != VIDEO_TYPE_TEXT) {
 -            // we don't have text mode -> normal transition yet, but we may for network game, so leaving this here - we would need to put the buffer pointers back
@@ -1740,17 +1771,7 @@ index 15bb9d7..d024e90 100644
 -                    vpatchlists->vpatch_next[prev] = vp;
 -                    prev = vp;
 -                    vp = next;
-+    }
-+    for (int scanline = prefix; scanline < SCREENHEIGHT; ++scanline) {
-+        scanline_funcs[display_video_type](line, scanline);
-+        if (display_video_type >= FIRST_VIDEO_TYPE_WITH_OVERLAYS) {
-+            assert(scanline < count_of(vpatchlists->vpatch_starters));
-+            int prev = 0;
-+            for (int vp = vpatchlists->vpatch_starters[scanline]; vp;) {
-+                int next = vpatchlists->vpatch_next[vp];
-+                while (vpatchlists->vpatch_next[prev] && vpatchlists->vpatch_next[prev] < vp) {
-+                    prev = vpatchlists->vpatch_next[prev];
-                 }
+-                }
 -                vpatchlist_t *overlays = vpatchlists->overlays[display_overlay_index];
 -                prev = 0;
 -                for (int vp = vpatchlists->vpatch_next[prev]; vp; vp = vpatchlists->vpatch_next[prev]) {
@@ -1763,25 +1784,37 @@ index 15bb9d7..d024e90 100644
 -                    } else {
 -                        vpatchlists->vpatch_next[prev] = vpatchlists->vpatch_next[vp];
 -                    }
-+                assert(prev != vp);
-+                assert(vpatchlists->vpatch_next[prev] != vp);
-+                vpatchlists->vpatch_next[vp] = vpatchlists->vpatch_next[prev];
-+                vpatchlists->vpatch_next[prev] = vp;
-+                prev = vp;
-+                vp = next;
+-                }
++// Convert one scanline and draw the overlays that cross it. Call in order
++// from the first scanline with an overlay; the overlay walk carries over.
++static void presto_compose_scanline(uint32_t *line, int scanline) {
++    scanline_funcs[display_video_type](line, scanline);
++    if (display_video_type >= FIRST_VIDEO_TYPE_WITH_OVERLAYS) {
++        assert(scanline < count_of(vpatchlists->vpatch_starters));
++        int prev = 0;
++        for (int vp = vpatchlists->vpatch_starters[scanline]; vp;) {
++            int next = vpatchlists->vpatch_next[vp];
++            while (vpatchlists->vpatch_next[prev] && vpatchlists->vpatch_next[prev] < vp) {
++                prev = vpatchlists->vpatch_next[prev];
 +            }
-+            vpatchlist_t *overlays = vpatchlists->overlays[display_overlay_index];
-+            prev = 0;
-+            for (int vp = vpatchlists->vpatch_next[prev]; vp; vp = vpatchlists->vpatch_next[prev]) {
-+                patch_t *patch = resolve_vpatch_handle(overlays[vp].entry.patch_handle);
-+                int yoff = scanline - overlays[vp].entry.y;
-+                if (yoff < vpatch_height(patch)) {
-+                    vpatchlists->vpatch_doff[vp] = draw_vpatch((uint16_t*)(line), patch, &overlays[vp],
-+                                                               vpatchlists->vpatch_doff[vp]);
-+                    prev = vp;
-+                } else {
-+                    vpatchlists->vpatch_next[prev] = vpatchlists->vpatch_next[vp];
-                 }
++            assert(prev != vp);
++            assert(vpatchlists->vpatch_next[prev] != vp);
++            vpatchlists->vpatch_next[vp] = vpatchlists->vpatch_next[prev];
++            vpatchlists->vpatch_next[prev] = vp;
++            prev = vp;
++            vp = next;
++        }
++        vpatchlist_t *overlays = vpatchlists->overlays[display_overlay_index];
++        prev = 0;
++        for (int vp = vpatchlists->vpatch_next[prev]; vp; vp = vpatchlists->vpatch_next[prev]) {
++            patch_t *patch = resolve_vpatch_handle(overlays[vp].entry.patch_handle);
++            int yoff = scanline - overlays[vp].entry.y;
++            if (yoff < vpatch_height(patch)) {
++                vpatchlists->vpatch_doff[vp] = draw_vpatch((uint16_t*)(line), patch, &overlays[vp],
++                                                           vpatchlists->vpatch_doff[vp]);
++                prev = vp;
++            } else {
++                vpatchlists->vpatch_next[prev] = vpatchlists->vpatch_next[vp];
              }
 -            uint16_t *p = (uint16_t *) buffer->data;
 -            p[0] = video_doom_offset_raw_run;
@@ -1815,6 +1848,161 @@ index 15bb9d7..d024e90 100644
 -    if (interp_updated && need_save) {
 -        interp_restore_static(interp0, &interp0_save);
 -        interp_restore_static(interp1, &interp1_save);
+     }
+-#endif
+ }
+-#pragma GCC pop_options
+ 
+-#if PICO_ON_DEVICE
+-#define LOW_PRIO_IRQ 31
+-#include "hardware/irq.h"
+-
+-static void __not_in_flash_func(free_buffer_callback)() {
+-//    irq_set_pending(LOW_PRIO_IRQ);
+-    // ^ is in flash by default
+-#if !PICO_RP2350
+-    *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISPR_OFFSET)) = 1u << LOW_PRIO_IRQ;
+-#else
+-    nvic_hw->ispr[LOW_PRIO_IRQ / 32] = 1 << (LOW_PRIO_IRQ % 32);
+-#endif
++#if PRESTO_PANEL_CHASE
++// The panel scans one framebuffer that we write in place. To show each
++// gameplay frame whole, core 1 writes a row only once the panel has scanned
++// it in the current pass, so the next pass shows the new frame from top to
++// bottom. Core 0 hands over a finished frame and goes on with the next one:
++// the renderer has already switched to the other 8-bit frame and overlay
++// list, and presto_wait_rows() fences everything that would touch these.
++extern uint32_t presto_panel_scan_rows(void);
++enum { panel_rows = 240 };
++static struct {
++    volatile bool pending;
++    bool started, torn;
++    unsigned prefix, next_scanline;
++    uint32_t pass_start;
++    const uint8_t *frame;
++} chase;
++
++void presto_wait_rows(void) {
++    while (chase.pending) __wfe();
++    __dmb();
+ }
+-#endif
+ 
+-//static semaphore_t init_sem;
+-static void core1() {
+-#if !PICO_ON_DEVICE
+-    void simulate_video_pio_video_doom(const uint32_t *dma_data, uint32_t dma_data_size,
+-                                       uint16_t *pixel_buffer, int32_t max_pixels, int32_t expected_width, bool overlay);
+-    scanvideo_set_simulate_scanvideo_pio_fn(VIDEO_DOOM_PROGRAM_NAME, simulate_video_pio_video_doom);
++// Core 1, whenever it would otherwise wait.
++void presto_chase_rows(void) {
++    static uint32_t line[SCREENWIDTH / 2];
++    if (!chase.pending) return;
++    __dmb();
++#if PRESTO_BENCH
++    uint32_t bench_start = time_us_32();
+ #endif
+-    scanvideo_setup(&VGA_MODE);
+-//    sem_release(&init_sem);
+-#if PICO_ON_DEVICE
+-    irq_set_exclusive_handler(LOW_PRIO_IRQ, fill_scanlines);
+-    irq_set_enabled(LOW_PRIO_IRQ, true);
+-    scanvideo_set_scanline_release_fn(free_buffer_callback);
++    uint32_t scanned = presto_panel_scan_rows();
++    if (!chase.started) {
++        chase.started = true;
++        // Rows count as scanned from the start of the current pass. Before
++        // the first row of a pass is read (vertical blank), we are far
++        // enough ahead to write the whole frame for this pass instead.
++        unsigned row = scanned % panel_rows;
++        chase.pass_start = scanned - (row ? row : panel_rows);
++        chase.torn = false;
++    }
++    uint16_t *panel = presto_panel_pixels();
++    while (chase.next_scanline < SCREENHEIGHT) {
++        unsigned scanline = chase.next_scanline;
++        uint32_t needed = chase.pass_start + demo_row_start(scanline + 1, true);
++        if ((int32_t)(scanned - needed) < 0) {
++            scanned = presto_panel_scan_rows();
++            if ((int32_t)(scanned - needed) < 0) break;
++        }
++#if PRESTO_BENCH
++        // Too late if the pass meant to show this frame has already read
++        // this scanline's first panel row.
++        scanned = presto_panel_scan_rows();
++        if ((int32_t)(scanned - (chase.pass_start + panel_rows + demo_row_start(scanline, true))) > 0)
++            chase.torn = true;
+ #endif
+-    scanvideo_timing_enable(true);
+-#if PICO_ON_DEVICE
+-    irq_set_pending(LOW_PRIO_IRQ);
++        if (scanline < chase.prefix) {
++            demo_present_indexed_row(panel, scanline, chase.frame + scanline * SCREENWIDTH, palette);
++        } else {
++            presto_compose_scanline(line, scanline);
++            presto_panel_row(scanline, (const uint16_t *)line, true);
++        }
++        chase.next_scanline = scanline + 1;
++    }
++#if PRESTO_BENCH
++    presto_bench_core1(time_us_32() - bench_start);
+ #endif
+-    sem_release(&core1_launch);
+-    while (true) {
+-        pd_core1_loop();
+-#if PICO_ON_DEVICE
+-        tight_loop_contents();
++    if (chase.next_scanline < SCREENHEIGHT) return;
++    if (chase.torn) presto_bench_torn();
++    __dmb();
++    chase.pending = false;
++    __sev();
++}
+ #else
+-        fill_scanlines();
++void presto_wait_rows(void) {}
++void presto_chase_rows(void) {}
+ #endif
++
++void presto_present(bool compose_menu, bool intermission, bool allow_worker) {
++    static bool had_borders;
++    static uint32_t line[SCREENWIDTH / 2];
++    static uint16_t menu_line[SCREENWIDTH];
++    static uint16_t offsets[VPATCHLIST_COUNT_FRAMEBUFFER];
++    unsigned next_menu_y = 0;
++    presto_wait_rows();
++    if (compose_menu) memset(offsets, 0, sizeof(offsets));
++    new_frame_stuff();
++    if (display_video_type < VIDEO_TYPE_DOUBLE) return;
++    if (intermission && !had_borders) {
++        uint16_t *panel = presto_panel_pixels();
++        unsigned bottom = demo_menu_row(SCREENHEIGHT);
++        memset(panel, 0, demo_menu_row(0) * 240 * sizeof(*panel));
++        memset(panel + bottom * 240, 0, (240 - bottom) * 240 * sizeof(*panel));
+     }
++    had_borders = intermission;
++    unsigned prefix = 0;
++    if (!PRESTO_FRAME_REFERENCE && allow_worker && !compose_menu && !intermission && display_video_type == VIDEO_TYPE_DOUBLE) {
++        // Leave the last scene row in the compositor scratch line for the status bar.
++        while (prefix + 1 < MAIN_VIEWHEIGHT && !vpatchlists->vpatch_starters[prefix]) ++prefix;
++#if PRESTO_PANEL_CHASE
++        chase.prefix = prefix;
++        chase.next_scanline = 0;
++        chase.started = false;
++        chase.frame = frame_buffer[display_frame_index];
++        __dmb();
++        chase.pending = true;
++        __sev();
++        presto_frame_done();
++        return;
++#endif
++        if (prefix) {
++            presto_submit_rows(prefix, presto_panel_pixels(), frame_buffer[display_frame_index], palette);
++            I_UpdateSound();
++        }
++    }
++    for (int scanline = prefix; scanline < SCREENHEIGHT; ++scanline) {
++        presto_compose_scanline(line, scanline);
 +        if (!(scanline & 31)) I_UpdateSound();
 +        bool hud = display_video_type == VIDEO_TYPE_DOUBLE;
 +        if (!compose_menu && !intermission) {
@@ -1835,56 +2023,14 @@ index 15bb9d7..d024e90 100644
 +            }
 +            demo_pack_row(presto_panel_pixels() + dy * 240, pixels);
 +        }
-     }
--#endif
++    }
 +    if (prefix) presto_join_rows();
 +    presto_frame_done();
- }
- #pragma GCC pop_options
- 
--#if PICO_ON_DEVICE
--#define LOW_PRIO_IRQ 31
--#include "hardware/irq.h"
--
--static void __not_in_flash_func(free_buffer_callback)() {
--//    irq_set_pending(LOW_PRIO_IRQ);
--    // ^ is in flash by default
--#if !PICO_RP2350
--    *((io_rw_32 *) (PPB_BASE + M0PLUS_NVIC_ISPR_OFFSET)) = 1u << LOW_PRIO_IRQ;
--#else
--    nvic_hw->ispr[LOW_PRIO_IRQ / 32] = 1 << (LOW_PRIO_IRQ % 32);
--#endif
--}
--#endif
--
--//static semaphore_t init_sem;
--static void core1() {
--#if !PICO_ON_DEVICE
--    void simulate_video_pio_video_doom(const uint32_t *dma_data, uint32_t dma_data_size,
--                                       uint16_t *pixel_buffer, int32_t max_pixels, int32_t expected_width, bool overlay);
--    scanvideo_set_simulate_scanvideo_pio_fn(VIDEO_DOOM_PROGRAM_NAME, simulate_video_pio_video_doom);
--#endif
--    scanvideo_setup(&VGA_MODE);
--//    sem_release(&init_sem);
--#if PICO_ON_DEVICE
--    irq_set_exclusive_handler(LOW_PRIO_IRQ, fill_scanlines);
--    irq_set_enabled(LOW_PRIO_IRQ, true);
--    scanvideo_set_scanline_release_fn(free_buffer_callback);
--#endif
--    scanvideo_timing_enable(true);
--#if PICO_ON_DEVICE
--    irq_set_pending(LOW_PRIO_IRQ);
--#endif
++}
++#pragma GCC pop_options
++
 +static void core1(void) {
-     sem_release(&core1_launch);
--    while (true) {
--        pd_core1_loop();
--#if PICO_ON_DEVICE
--        tight_loop_contents();
--#else
--        fill_scanlines();
--#endif
--    }
++    sem_release(&core1_launch);
 +    for (;;) pd_core1_loop();
  }
  

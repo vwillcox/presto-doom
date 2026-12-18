@@ -17,7 +17,7 @@ list(REMOVE_ITEM panel_deps pico_graphics)
 set_property(TARGET st7701_presto PROPERTY INTERFACE_LINK_LIBRARIES "${panel_deps}")
 set_property(TARGET doom_tiny PROPERTY CXX_STANDARD 17)
 target_link_libraries(doom_tiny PRIVATE st7701_presto hardware_watchdog hardware_i2c)
-set(PRESTO_SYS_CLK_MHZ 150 CACHE STRING "System clock in MHz")
+set(PRESTO_SYS_CLK_MHZ 250 CACHE STRING "System clock in MHz")
 set(PRESTO_FLASH_MAX_MHZ 133 CACHE STRING "Fastest QSPI flash clock in MHz")
 target_compile_definitions(doom_tiny PRIVATE PRESTO_SYS_CLK_KHZ=${PRESTO_SYS_CLK_MHZ}000
     PRESTO_FLASH_MAX_KHZ=${PRESTO_FLASH_MAX_MHZ}000)
@@ -60,6 +60,14 @@ if(PRESTO_FRAME_REFERENCE)
     target_compile_definitions(doom_tiny PRIVATE PRESTO_FRAME_REFERENCE=1)
 else()
     target_compile_definitions(doom_tiny PRIVATE PRESTO_FRAME_REFERENCE=0)
+endif()
+
+# Tear-free gameplay frames: core 1 writes the panel behind the scan, which
+# needs the scan position that only the DMA timing driver provides.
+if(PRESTO_TIMING_DMA AND NOT PRESTO_FRAME_REFERENCE)
+    target_compile_definitions(doom_tiny PRIVATE PRESTO_PANEL_CHASE=1)
+else()
+    target_compile_definitions(doom_tiny PRIVATE PRESTO_PANEL_CHASE=0)
 endif()
 
 if(PRESTO_AUDIO_RAM)

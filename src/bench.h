@@ -13,6 +13,9 @@ void presto_bench_frame(void);
 void presto_bench_audio(uint32_t us);
 void presto_bench_core1(uint32_t us);
 void presto_bench_underrun(void);
+void presto_bench_flash_reference(void);
+void presto_bench_report(void);
+void presto_bench_torn(void);
 #ifdef __cplusplus
 }
 #endif
@@ -22,6 +25,9 @@ static inline void presto_bench_frame(void) {}
 static inline void presto_bench_audio(uint32_t us) { (void)us; }
 static inline void presto_bench_core1(uint32_t us) { (void)us; }
 static inline void presto_bench_underrun(void) {}
+static inline void presto_bench_flash_reference(void) {}
+static inline void presto_bench_report(void) {}
+static inline void presto_bench_torn(void) {}
 #endif
 
 #endif

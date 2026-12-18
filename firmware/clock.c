@@ -10,6 +10,7 @@
 #include "hardware/sync.h"
 #include "hardware/vreg.h"
 #include "pico/time.h"
+#include "bench.h"
 
 #ifndef PRESTO_SYS_CLK_KHZ
 #define PRESTO_SYS_CLK_KHZ 150000
@@ -48,14 +49,17 @@ void __no_inline_not_in_flash_func(presto_flash_timing)(void)
     restore_interrupts(irq);
 }
 
+_Static_assert(PRESTO_SYS_CLK_KHZ >= 150000, "clk_sys starts at 150 MHz and may only rise");
+
 void presto_clock_init(void)
 {
-    if (PRESTO_SYS_CLK_KHZ == 150000 && FLASH_CLKDIV == 3) return;
-    // Raise the voltage first, then slow the flash for the new clock, then switch.
-    if (core_voltage() > vreg_get_voltage()) {
-        vreg_set_voltage(core_voltage());
-        busy_wait_us(1000);
-    }
+    presto_bench_flash_reference(); // Bench builds: hash flash at boot-ROM timing.
+    // We start at the SDK's 150 MHz. The regulator keeps its setting across
+    // soft resets, so always program the exact voltage for this build.
+    // Every supported voltage is safe at 150 MHz, so set it before switching.
+    vreg_set_voltage(core_voltage());
+    busy_wait_us(1000);
+    // The divider for the new clock only slows the flash at 150 MHz.
     presto_flash_timing();
-    set_sys_clock_khz(PRESTO_SYS_CLK_KHZ, true);
+    if (PRESTO_SYS_CLK_KHZ != 150000) set_sys_clock_khz(PRESTO_SYS_CLK_KHZ, true);
 }

@@ -43,9 +43,10 @@ if [ "${PRESTO_PIEZO_GAIN:-0}" = 1 ]; then
     out=$out-piezo
     image=${image%.uf2}-piezo-crop.uf2
 fi
-if [ -n "${PRESTO_SYS_CLK_MHZ:-}" ]; then
-    out=$out-${PRESTO_SYS_CLK_MHZ}mhz
-    image=${image%.uf2}-${PRESTO_SYS_CLK_MHZ}mhz.uf2
+clock_mhz=${PRESTO_SYS_CLK_MHZ:-250}
+if [ "$clock_mhz" != 250 ]; then
+    out=$out-${clock_mhz}mhz
+    image=${image%.uf2}-${clock_mhz}mhz.uf2
 fi
 if [ "${PRESTO_BENCH:-0}" = 1 ]; then
     # USB serial reports need the SDK's TinyUSB submodule.
@@ -76,7 +77,7 @@ if digest != "fa257b10f0470e05c7e3b19f12d19c59349bf7a3f04097099876dfb21d0d91f4":
 PYTHON
     image=firmware/presto-doom-doom1.uf2
 fi
-cmake ${PRESTO_SYS_CLK_MHZ:+-DPRESTO_SYS_CLK_MHZ=$PRESTO_SYS_CLK_MHZ} -DPRESTO_BENCH:BOOL="${PRESTO_BENCH:-0}" -DPRESTO_FRAME_REFERENCE:BOOL="${PRESTO_FRAME_REFERENCE:-0}" -DPRESTO_PIEZO_GAIN:BOOL="${PRESTO_PIEZO_GAIN:-0}" -DPRESTO_AUDIO_RAM:BOOL="${PRESTO_AUDIO_RAM:-0}" -DPRESTO_TIMING_DMA:BOOL="${PRESTO_TIMING_DMA:-0}" -S "$engine" -B "$out" -DPRESTO_WHD:FILEPATH="${PRESTO_WHD:-}" -DPRESTO_PROJECT="$project" \
+cmake -DPRESTO_SYS_CLK_MHZ="$clock_mhz" -DPRESTO_BENCH:BOOL="${PRESTO_BENCH:-0}" -DPRESTO_FRAME_REFERENCE:BOOL="${PRESTO_FRAME_REFERENCE:-0}" -DPRESTO_PIEZO_GAIN:BOOL="${PRESTO_PIEZO_GAIN:-0}" -DPRESTO_AUDIO_RAM:BOOL="${PRESTO_AUDIO_RAM:-0}" -DPRESTO_TIMING_DMA:BOOL="${PRESTO_TIMING_DMA:-0}" -S "$engine" -B "$out" -DPRESTO_WHD:FILEPATH="${PRESTO_WHD:-}" -DPRESTO_PROJECT="$project" \
     -DPICO_SDK_PATH="$project/build/pico-sdk" -DPICO_EXTRAS_PATH="$project/build/pico-extras" \
     -DPRESTO_MENU_FONT_WAD:FILEPATH="${PRESTO_MENU_FONT_WAD:-}" -DPICO_BOARD=pimoroni_pico_plus2_rp2350 -DCMAKE_BUILD_TYPE=MinSizeRel \
     -DCMAKE_PREFIX_PATH="$project/build/host"

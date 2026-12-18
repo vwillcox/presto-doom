@@ -1,6 +1,6 @@
 --- st7701-60.cpp
 +++ st7701-60-dma.cpp
-@@ -122,14 +122,23 @@
+@@ -122,14 +122,44 @@
  
  static ST7701* st7701_inst;
  
@@ -15,22 +15,43 @@
 +// DMA reads the next physical scanline address after each RGB565 transfer.
 +static uint16_t *pixel_rows[DISPLAY_HEIGHT + 1];
 +
-+static void prepare_pixel_rows(uint16_t *base, unsigned width, unsigned row_shift) {
-+    for (unsigned row = 0; row < DISPLAY_HEIGHT; ++row)
-+        pixel_rows[row] = base + width * (row >> row_shift);
-+    pixel_rows[DISPLAY_HEIGHT] = nullptr; // Null trigger ends the chain at vblank.
++// Scan position for tear-free updates: completed passes, counted under a
++// sequence lock because the frame ISR and the reader run on different cores.
++static volatile uint32_t scan_sequence;
++static int scan_row_dma = -1;
++
++// For a 240-row framebuffer: rows already read in this pass, plus 240 per
++// completed pass. The row DMA reads the next row address as each line starts.
++extern "C" uint32_t __not_in_flash_func(presto_panel_scan_rows)() {
++    if (scan_row_dma < 0) return 0;
++    for (;;) {
++        uint32_t sequence = scan_sequence;
++        __dmb();
++        uint32_t next = (uint32_t)(uintptr_t)dma_hw->ch[scan_row_dma].read_addr;
++        __dmb();
++        if (sequence & 1 || sequence != scan_sequence) continue;
++        uint32_t line = (next - (uint32_t)(uintptr_t)(pixel_rows + 1)) / sizeof(*pixel_rows);
++        if (line > DISPLAY_HEIGHT) line = DISPLAY_HEIGHT;
++        return (sequence >> 1) * (DISPLAY_HEIGHT >> 1) + (line >> 1);
++    }
  }
  
 -void __not_in_flash_func(ST7701::drive_timing)()
 -{
 -    while (!pio_sm_is_tx_fifo_full(st_pio, timing_sm)) {
++static void prepare_pixel_rows(uint16_t *base, unsigned width, unsigned row_shift) {
++    for (unsigned row = 0; row < DISPLAY_HEIGHT; ++row)
++        pixel_rows[row] = base + width * (row >> row_shift);
++    pixel_rows[DISPLAY_HEIGHT] = nullptr; // Null trigger ends the chain at vblank.
++}
++
 +static void prepare_timing_words(bool line_irqs) {
 +    unsigned timing_phase = 0, timing_row = 0;
 +    for (uint32_t &word : timing_words) {
          uint32_t instr;
          switch (timing_phase) {
              case 0:
-@@ -137,7 +146,6 @@
+@@ -137,7 +167,6 @@
                  instr = 0x4000B042u;  // HSYNC high, NOP
                  if (timing_row >= TIMING_V_PULSE) instr |= 0x80000000u;  // VSYNC high if not in VSYNC pulse
                  instr |= (TIMING_H_FRONT - 3) << 16;
@@ -38,7 +59,7 @@
                  break;
  
              case 1:
-@@ -145,7 +153,6 @@
+@@ -145,7 +174,6 @@
                  instr = 0x0000B042u;  // HSYNC low, NOP
                  if (timing_row >= TIMING_V_PULSE) instr |= 0x80000000u;  // VSYNC high if not in VSYNC pulse
                  instr |= (TIMING_H_PULSE - 3) << 16;
@@ -46,7 +67,7 @@
                  break;
  
              case 2:
-@@ -155,7 +162,6 @@
+@@ -155,7 +183,6 @@
                  if (timing_row >= TIMING_V_BACK && timing_row < TIMING_V_DISPLAY) instr |= 0xD004u;  // IRQ 4, triggers the data SM
                  else instr |= 0xB042u;  // NOP
                  instr |= (TIMING_H_BACK - 3) << 16;
@@ -54,7 +75,7 @@
                  //printf(".\n");
                  break;
  
-@@ -163,16 +169,16 @@
+@@ -163,16 +190,16 @@
                  // Display, trigger next frame at frame end
                  instr = 0x40000000u;  // HSYNC high
                  if (timing_row == TIMING_V_DISPLAY) instr |= 0xD001u;  // irq 1, to trigger queueing DMA for a new frame
@@ -73,7 +94,7 @@
          timing_phase = (timing_phase + 1) & 3;
      }
  }
-@@ -205,6 +211,7 @@
+@@ -205,9 +232,12 @@
      if (next_framebuffer) {
          framebuffer = next_framebuffer;
          next_framebuffer = nullptr;
@@ -81,15 +102,23 @@
      }
  
      next_line_addr = 0;
-@@ -226,6 +233,7 @@
++    ++scan_sequence;
++    __dmb();
+     dma_channel_abort(st_dma);
+     dma_channel_wait_for_finish_blocking(st_dma);
+     pio_sm_set_enabled(st_pio, parallel_sm, false);
+@@ -226,7 +256,10 @@
      pio_sm_set_enabled(st_pio, parallel_sm, true);
      display_row = 0;
      next_line_addr = framebuffer;
 +    if (!PRESTO_FRAME_REFERENCE && !palette) dma_channel_set_read_addr(st_dma2, pixel_rows + 1, false);
      dma_channel_set_read_addr(st_dma, framebuffer, true);
++    __dmb();
++    ++scan_sequence;
  
      waiting_for_vsync = false;
-@@ -375,8 +383,9 @@
+     __sev();
+@@ -375,8 +408,10 @@
  
          config = dma_channel_get_default_config(st_dma2);
          channel_config_set_transfer_data_size(&config, DMA_SIZE_32);
@@ -98,10 +127,11 @@
 +        if (!PRESTO_FRAME_REFERENCE) prepare_pixel_rows(framebuffer, width, row_shift);
 +        channel_config_set_read_increment(&config, !PRESTO_FRAME_REFERENCE);
 +        dma_channel_configure(st_dma2, &config, &dma_hw->ch[st_dma].al3_read_addr_trig, PRESTO_FRAME_REFERENCE ? (const volatile void *)&next_line_addr : pixel_rows + 1, 1, false);
++        scan_row_dma = st_dma2;
        }
        else {
          st_dma3 = dma_claim_unused_channel(true);
-@@ -414,14 +423,21 @@
+@@ -414,14 +449,21 @@
  
        printf("Setup screen timing\n");
  
@@ -131,7 +161,7 @@
  
        hw_set_bits(&st_pio->inte0, 0x300); // IRQ 0
        // Remove the MicroPython handler if it's set
-@@ -430,6 +446,7 @@
+@@ -430,6 +472,7 @@
        irq_set_exclusive_handler(pio_get_irq_num(st_pio, 0), end_of_line_isr);
        irq_set_priority(pio_get_irq_num(st_pio, 0), 0x40);
        irq_set_enabled(pio_get_irq_num(st_pio, 0), true);
@@ -139,7 +169,7 @@
      }
  
    void ST7701::common_init() {
-@@ -525,9 +542,13 @@
+@@ -525,9 +568,13 @@
      current = irq_get_exclusive_handler(pio_get_irq_num(st_pio, 0));
      if(current) irq_remove_handler(pio_get_irq_num(st_pio, 0), current);
  
