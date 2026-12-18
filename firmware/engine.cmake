@@ -90,6 +90,20 @@ else()
     target_compile_definitions(doom_tiny PRIVATE PRESTO_BENCH=0)
 endif()
 
+# Load games from the SD card into PSRAM at boot (full-format .whd files).
+if(PRESTO_SD)
+    include("${PIMORONI_PICO_PATH}/drivers/fatfs/fatfs.cmake")
+    include("${PIMORONI_PICO_PATH}/drivers/sdcard/sdcard.cmake")
+    target_compile_definitions(doom_tiny PRIVATE PRESTO_SD=1 SDCARD_SPI_BUS=spi0
+        SDCARD_PIN_SPI0_SCK=34 SDCARD_PIN_SPI0_MOSI=35 SDCARD_PIN_SPI0_MISO=36 SDCARD_PIN_SPI0_CS=39)
+    target_sources(doom_tiny PRIVATE "${PRESTO_PROJECT}/firmware/psram.c" "${PRESTO_PROJECT}/firmware/sd_game.cpp"
+        "${PIMORONI_PICO_PATH}/libraries/bitmap_fonts/font8_data.cpp")
+    target_link_libraries(doom_tiny PRIVATE sdcard fatfs)
+else()
+    target_compile_definitions(doom_tiny PRIVATE PRESTO_SD=0)
+endif()
+target_link_libraries(doom_tiny PRIVATE hardware_xip_cache)
+
 if(PRESTO_PIEZO_GAIN)
     target_compile_definitions(doom_tiny PRIVATE PRESTO_PIEZO_GAIN=1)
 endif()

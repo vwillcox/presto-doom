@@ -4,4 +4,6 @@
 .type presto_whx, %object
 presto_whx:
 .incbin "@DEMO_DATA@"
+.global presto_whx_end
+presto_whx_end:
 .size presto_whx, .-presto_whx

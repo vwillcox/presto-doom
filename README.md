@@ -15,8 +15,9 @@ This fork more than doubles the frame rate, from an average of **23.2 FPS to 59.
 - **Sound on the second core.** Music and sound effects took 43% of the main core. The second core now mixes them in its spare time.
 - **Tear-free screen updates.** Each gameplay frame is copied to the screen just behind the panel’s scan line, so every refresh shows one whole frame.
 - **Benchmark builds** report frame timing, sound underruns, torn frames and a flash check over USB, and take keys over serial for automated tests.
+- **Your own DOOM from an SD card.** Convert your DOOM.WAD or DOOM2.WAD on your computer and copy it to a microSD card. The Presto loads it into its 8 MB PSRAM at power-on, with a menu if the card holds more than one game.
 
-Details: [Performance](#performance) · [Clock speed](#clock-speed) · [Benchmarking](#benchmarking-on-the-presto)
+Details: [Performance](#performance) · [Clock speed](#clock-speed) · [SD card games](#playing-your-own-doomwad-from-an-sd-card) · [Benchmarking](#benchmarking-on-the-presto)
 
 If you enjoy this, you can support my work on [GitHub Sponsors](https://github.com/sponsors/vwillcox).
 
@@ -71,20 +72,35 @@ tools/build_demo.sh
 
 This fetches the pinned sources, builds picotool and the display diagnostic, and creates **`firmware/presto-doom-doom1.uf2`** with the shareware episode. The build checks the embedded game data and verifies every UF2 flash page.
 
-### Using your own DOOM.WAD
+### Playing your own DOOM.WAD from an SD card
 
-Want to play **The Shores of Hell**? Use the original PC **DOOM.WAD** from your copy of registered or Ultimate DOOM. The levels go into flash with the firmware, so copying the WAD to an SD card won’t install them.
+Want to play **The Shores of Hell**, or DOOM II? Convert the WAD from your copy of registered DOOM, Ultimate DOOM or DOOM II on your computer, copy it to a microSD card, and the Presto loads it when it powers on. The game goes into the Presto’s 8 MB PSRAM at every boot, so nothing but save games is written to flash.
 
 After the shareware build, run these commands in the same shell. Replace `/absolute/path/to/DOOM.WAD` with the path to your file.
 
 ```sh
-cmake -S tools/whd_gen -B build/converter -DCMAKE_BUILD_TYPE=Release
-cmake --build build/converter --target whd_gen --parallel
-(cd build/converter && ./whd_gen/whd_gen "/absolute/path/to/DOOM.WAD" doom.whd -no-super-tiny)
-PRESTO_WHD="$PWD/build/converter/doom.whd" tools/build_demo.sh
+PRESTO_SD=1 tools/build_demo.sh
+tools/convert_wad.sh /absolute/path/to/DOOM.WAD
 ```
 
-Flash the private UF2 named in the build’s final output, then choose **New Game → The Shores of Hell** to try Episode 2. To switch back, flash the shareware UF2. Keep your retail WAD, converted WHD and any UF2 containing them private.
+1. The first command builds **`build/presto-doom-sd-dma-piezo-crop.uf2`**, firmware with no game inside.
+2. The second converts the WAD and writes `build/sd-card/doom.whd`. Copy that file to the root of a FAT32 or exFAT microSD card, or to a folder named `doom`, and put the card in the Presto.
+3. Flash the SD card firmware. At power-on the Presto reads the game from the card, about a second for every 2 MB, checks the copy in PSRAM and starts DOOM. With more than one `.whd` file on the card, choose one with **Up** and **Down** on the pad and press **A**.
+
+- Converted games must fit in the 8 MB PSRAM. The converter takes one IWAD: DOOM1.WAD, DOOM.WAD or DOOM2.WAD. Final DOOM and add-on PWADs aren’t supported.
+- So far only the shareware DOOM1.WAD, converted this way, has been tested on the Presto.
+- Every game on the card shares the same save slots, so give each game its own slots.
+- If the Presto can’t start a game it says why: **No SD card found**, **No game on the SD card**, **Convert WAD files first** (the card holds a `.wad` but no `.whd`), **Not a converted game**, **Too big for PSRAM**, **SD card read failed** or **PSRAM check failed**.
+- Keep your retail WAD and converted files private.
+
+To build a game into flash instead, convert it, then pass it to the build. Flash the private UF2 named in the build’s final output. To switch back, flash the shareware UF2.
+
+```sh
+tools/convert_wad.sh /absolute/path/to/DOOM.WAD
+PRESTO_WHD="$PWD/build/sd-card/doom.whd" tools/build_demo.sh
+```
+
+Setting `PRESTO_WHD` together with `PRESTO_SD=1` builds that game in and lists it on the SD card menu as **Built-in game**.
 
 ### Clock speed
 
@@ -116,6 +132,17 @@ What changed:
 - **Audio on core 1.** OPL music, sound effects and the speaker filter took 43% of core 0. Core 1 now mixes whenever it would otherwise wait. Locks cover the sound channels and the music player, and core 1 parks in SRAM while a save game writes flash.
 - **Tear-free panel updates.** The panel reads out the same framebuffer the game writes into. At about 58 FPS nearly every refresh caught a frame half-written, so the picture tore, most visibly at the bottom of the screen. Core 1 now copies each finished gameplay frame just behind the panel’s scan line, or all at once during vertical blank, so every refresh shows one whole frame. Core 0 hands the frame over and goes straight on to the next one. The DMA panel driver reports its scan position for this. Menus, intermission screens and wipes are still drawn directly.
 
+#### Games from the SD card
+
+Same Presto, 250 MHz, with the shareware DOOM1.WAD converted by `tools/convert_wad.sh` and loaded from the SD card. The PSRAM (APS6404L, 8 MB) runs in quad mode at 125 MHz on QMI chip select 1, and the card is read over SPI0 at 24 MHz.
+
+| Build | Average FPS | 99th percentile frame | Slowest frame | Frames over 33 ms | Speaker underruns |
+| --- | --- | --- | --- | --- | --- |
+| Tear-free, game built into flash | 59.3 | 21 ms | 30 ms | 0% | 0 |
+| Tear-free, game in PSRAM from SD card | 57.4 | 23 ms | 32 ms | 0% | 0 |
+
+Both rows are the same 143-second DEMO1 pass. Rendering took 12.7 ms a frame instead of 11.3 ms and the sound mixer 6.3 ms instead of 5.3 ms, because textures, sprites and sounds now come from PSRAM. Two frames out of 8,234 were copied late. The 2,073,708-byte game loaded from the card in 1.05 s, and the check of the PSRAM copy took 61 ms. A full 8 MB PSRAM write and read-back found no errors. A save game written to flash with the game in PSRAM, followed by a load, restored the player’s position.
+
 ## Tests and diagnostics
 
 Run `make check check-pad` after fetching the sources. GitHub Actions runs the host tests with GCC and Clang and checks that the WAD converter builds.
@@ -134,6 +161,15 @@ tools/bench_presto.py --ser YOUR_SERIAL --runs 2 build/presto-doom-dma-piezo-cro
 ```
 
 Bench builds also take keys over the serial port: `w` `a` `s` `d` for the arrows, `f` fire, `e` use, `k` enter, `q` escape, `b` backspace, `y`, `n` and digits. Upper-case `W` `A` `S` `D` `F` hold for a second. `?` prints the player’s position and checks the flash again. Bench builds start with the speaker muted, though they still mix the audio, and `m` toggles it.
+
+SD card bench builds (`PRESTO_SD=1 PRESTO_BENCH=1`) test the whole 8 MB of PSRAM at every boot, then wait 1.5 seconds for files over USB, so tests need no card reader. `tools/sd_upload.py` restarts the board, stores `.whd` files in the card’s root, checks each by reading it back from the card, and lets the board boot:
+
+```sh
+tools/sd_upload.py --ser YOUR_SERIAL build/sd-card/doom1.whd
+tools/sd_upload.py --ser YOUR_SERIAL --delete doom1.whd
+```
+
+On the game menu, `w` and `s` move and `k` chooses.
 
 If you change the engine in `build/engine-presto`, run `tools/update_engine_patch.sh` to save it to `patches/presto-demo.patch`.
 

@@ -13,7 +13,7 @@ def check_data(data, magic):
 
 
 def verify(binary, uf2, data):
-    if binary.count(data) != 1:
+    if data and binary.count(data) != 1:
         raise ValueError("Linked binary must contain one complete copy of the game data")
     pages = (len(binary) + 255) // 256
     if len(uf2) != 512 * (pages + 1):
@@ -42,5 +42,7 @@ if __name__ == "__main__":
         check_data(Path(sys.argv[2]).read_bytes(), b"IWHD")
     else:
         binary, uf2, data = (Path(name).read_bytes() for name in sys.argv[1:])
-        check_data(data, b"IWHD" if data.startswith(b"IWHD") else b"IWHX")
+        # SD builds may have no built-in game.
+        if data:
+            check_data(data, b"IWHD" if data.startswith(b"IWHD") else b"IWHX")
         verify(binary, uf2, data)

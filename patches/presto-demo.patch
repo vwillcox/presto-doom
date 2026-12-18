@@ -25,7 +25,7 @@ index 7fecf35..467a6bb 100644
  #include "hardware/regs/sio.h"
  
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index a752924..c192f2c 100644
+index a752924..ec68ae8 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -484,7 +484,7 @@ function(add_doom_tiny SUFFIX RENDER_LIB)
@@ -65,7 +65,7 @@ index a752924..c192f2c 100644
  
  #        PICO_DOOM_INFO=1
      )
-@@ -638,28 +635,7 @@ if (PICO_SDK)
+@@ -638,28 +635,8 @@ if (PICO_SDK)
      target_compile_definitions(doom_tiny PRIVATE
              TINY_WAD_ADDR=0x10040000
      )
@@ -90,7 +90,8 @@ index a752924..c192f2c 100644
 -                USB_SUPPORT=1
 -                TINY_WAD_ADDR=0x10048000
 -                )
-+    if (NOT PRESTO_WHD)
++    # SD builds load full-format game data at boot instead.
++    if (NOT PRESTO_WHD AND NOT PRESTO_SD)
 +        target_link_libraries(doom_tiny PRIVATE tiny_settings)
      endif()
  endif()
@@ -840,10 +841,10 @@ index d293651..5c53f39 100644
  // Called when the console player is spawned on each level.
  void ST_Start (void);
 diff --git a/src/i_main.c b/src/i_main.c
-index 13fe30a..edf259a 100644
+index 13fe30a..39e3be7 100644
 --- a/src/i_main.c
 +++ b/src/i_main.c
-@@ -50,47 +50,24 @@
+@@ -50,47 +50,31 @@
  //
  
  void D_DoomMain (void);
@@ -851,10 +852,12 @@ index 13fe30a..edf259a 100644
 -#if PICO_ON_DEVICE
 -#include "pico/binary_info.h"
 -bi_decl(bi_3pins_with_names(PICO_AUDIO_I2S_DATA_PIN, "I2S DIN", PICO_AUDIO_I2S_CLOCK_PIN_BASE, "I2S BCK", PICO_AUDIO_I2S_CLOCK_PIN_BASE+1, "I2S LRCK"));
--#endif
 +extern void presto_panel_init(void);
 +extern void presto_clock_init(void);
 +extern void presto_boot_stage(unsigned stage);
++#if PRESTO_SD
++extern void presto_load_game(void);
+ #endif
  
  int main(int argc, char **argv)
  {
@@ -865,6 +868,10 @@ index 13fe30a..edf259a 100644
 +#endif
 +    presto_boot_stage(0);
 +    presto_panel_init();
++#if PRESTO_SD
++    // Pick a game from the SD card and load it into PSRAM.
++    presto_load_game();
++#endif
      // save arguments
  #if !NO_USE_ARGS
      myargc = argc;
@@ -1565,6 +1572,21 @@ index 5b00701..a1081ed 100644
      sound_initialized = true;
      return true;
  }
+diff --git a/src/pico/i_system.c b/src/pico/i_system.c
+index cd05c64..ae155d0 100644
+--- a/src/pico/i_system.c
++++ b/src/pico/i_system.c
+@@ -407,7 +407,9 @@ void handle_exit_key_down(int scancode, bool shift, uint8_t *kb_buffer, int kb_l
+                     filecount++;
+                 }
+             }
+-            int filesize = whd_map_base + whdheader->size - (uint8_t *)XIP_BASE;
++            // Game data loaded into PSRAM takes no flash.
++            int filesize = whd_map_base < get_end_of_flash() ? whd_map_base + whdheader->size - (uint8_t *)XIP_BASE
++                                                             : ((binsize + 4095) & ~4095);
+             scroll_line();
+             sprintf(buf, "        %d File(s)                bytes", filecount);
+ #else
 diff --git a/src/pico/i_timer.c b/src/pico/i_timer.c
 index e22699f..6e06b01 100644
 --- a/src/pico/i_timer.c
@@ -2036,10 +2058,21 @@ index 15bb9d7..1e6a5b2 100644
  
  #if PICO_RP2350
 diff --git a/src/pico/picoflash.c b/src/pico/picoflash.c
-index 42edff7..0427490 100644
+index 42edff7..c82ca0d 100644
 --- a/src/pico/picoflash.c
 +++ b/src/pico/picoflash.c
-@@ -35,6 +35,7 @@ static void __no_inline_not_in_flash_func(flash_enable_xip_via_boot2)(const uint
+@@ -8,6 +8,10 @@
+ 
+ #include "picoflash.h"
+ #include "pico/bootrom.h"
++#if !PICO_RP2040
++#include "hardware/structs/qmi.h"
++#include "hardware/xip_cache.h"
++#endif
+ 
+ #define FLASH_BLOCK_ERASE_CMD 0xd8
+ 
+@@ -35,6 +39,7 @@ static void __no_inline_not_in_flash_func(flash_enable_xip_via_boot2)(const uint
  }
  
  #define FLASH_BLOCK_SIZE (1u << 16)
@@ -2047,11 +2080,32 @@ index 42edff7..0427490 100644
  
  void __no_inline_not_in_flash_func(picoflash_sector_program)(uint32_t flash_offs, const uint8_t *data) {
      rom_connect_internal_flash_fn connect_internal_flash = (rom_connect_internal_flash_fn)rom_func_lookup_inline(ROM_FUNC_CONNECT_INTERNAL_FLASH);
-@@ -54,4 +55,5 @@ void __no_inline_not_in_flash_func(picoflash_sector_program)(uint32_t flash_offs
+@@ -45,6 +50,13 @@ void __no_inline_not_in_flash_func(picoflash_sector_program)(uint32_t flash_offs
+     assert(connect_internal_flash && flash_exit_xip && flash_range_program && flash_flush_cache);
+     uint32_t boot2_copyout[BOOT2_SIZE_WORDS];
+     flash_init_boot2_copyout(boot2_copyout);
++#if !PICO_RP2040
++    // The ROM resets chip select 1 to a plain serial read setup, which would
++    // break PSRAM holding the game data. Keep its setup, as the SDK does.
++    uint32_t m1_timing = qmi_hw->m[1].timing, m1_rfmt = qmi_hw->m[1].rfmt, m1_rcmd = qmi_hw->m[1].rcmd;
++    uint32_t m1_wfmt = qmi_hw->m[1].wfmt, m1_wcmd = qmi_hw->m[1].wcmd;
++    xip_cache_clean_all();
++#endif
+ 
+     __compiler_memory_barrier();
+ 
+@@ -54,4 +66,12 @@ void __no_inline_not_in_flash_func(picoflash_sector_program)(uint32_t flash_offs
      flash_range_program(flash_offs, data, FLASH_SECTOR_SIZE);
      flash_flush_cache(); // Note this is needed to remove CSn IO force as well as cache flushing
      flash_enable_xip_via_boot2(boot2_copyout);
 +    presto_flash_timing(); // The ROM XIP setup restores its own, slower timing.
++#if !PICO_RP2040
++    qmi_hw->m[1].timing = m1_timing;
++    qmi_hw->m[1].rfmt = m1_rfmt;
++    qmi_hw->m[1].rcmd = m1_rcmd;
++    qmi_hw->m[1].wfmt = m1_wfmt;
++    qmi_hw->m[1].wcmd = m1_wcmd;
++#endif
  }
 diff --git a/src/pico/tusb_config.h b/src/pico/tusb_config.h
 index 3579384..50745f1 100644
@@ -2088,7 +2142,7 @@ index 56da298..d5f0a5e 100644
          vpatchlist[vpatchlist[0].header.size].entry.x = x;
          vpatchlist[vpatchlist[0].header.size].entry.y = y;
 diff --git a/src/w_file_memory.c b/src/w_file_memory.c
-index 812823a..fdee35a 100644
+index 812823a..e31b7a3 100644
 --- a/src/w_file_memory.c
 +++ b/src/w_file_memory.c
 @@ -34,15 +34,12 @@
@@ -2111,7 +2165,27 @@ index 812823a..fdee35a 100644
  #endif
  bi_decl(bi_program_feature(ADDR_FNAME));
  #endif
-@@ -75,7 +72,7 @@ static wad_file_t *W_Memory_OpenFile(const char *path)
+@@ -59,15 +56,17 @@ const uint8_t *whd_map_base = wad_map_base;
+ 
+ extern const wad_file_class_t memory_wad_file;
+ 
+-static const wad_file_t fileo = {
++// The game data may also have been loaded at boot, so map it from
++// whd_map_base rather than the embedded copy.
++static wad_file_t fileo = {
+         .file_class = &memory_wad_file,
+         .length = 0, // seemingly unused
+-        .mapped = wad_map_base,
+         .path = "<here>",
+ };
+ 
+ static wad_file_t *W_Memory_OpenFile(const char *path)
+ {
++    fileo.mapped = whd_map_base;
+ #if !USE_WHD
+     if (fileo.mapped[0] != 'I' || fileo.mapped[1] != 'W' || fileo.mapped[2] != 'A' || fileo.mapped[3] != 'D')
+         panic("NO WAD");
+@@ -75,7 +74,7 @@ static wad_file_t *W_Memory_OpenFile(const char *path)
  #if WHD_SUPER_TINY
      if (fileo.mapped[0] != 'I' || fileo.mapped[1] != 'W' || fileo.mapped[2] != 'H' || fileo.mapped[3] != 'X') {
  #if PICO_ON_DEVICE
@@ -2120,7 +2194,7 @@ index 812823a..fdee35a 100644
  #else
          panic("Expected WXD format");
  #endif
-@@ -83,7 +80,7 @@ static wad_file_t *W_Memory_OpenFile(const char *path)
+@@ -83,7 +82,7 @@ static wad_file_t *W_Memory_OpenFile(const char *path)
  #else
      if (fileo.mapped[0] != 'I' || fileo.mapped[1] != 'W' || fileo.mapped[2] != 'H' || fileo.mapped[3] != 'D') {
  #if PICO_ON_DEVICE
